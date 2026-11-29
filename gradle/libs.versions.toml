@@ -2,10 +2,12 @@
 agp = "9.1.1"
 webkit = "1.12.1"
 playServicesAds = "23.6.0"
+playServicesGamesV2 = "22.1.0"
 
 [libraries]
 androidx-webkit = { group = "androidx.webkit", name = "webkit", version.ref = "webkit" }
 play-services-ads = { group = "com.google.android.gms", name = "play-services-ads", version.ref = "playServicesAds" }
+play-services-games-v2 = { group = "com.google.android.gms", name = "play-services-games-v2", version.ref = "playServicesGamesV2" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

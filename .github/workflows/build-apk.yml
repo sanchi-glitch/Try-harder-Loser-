@@ -222,9 +222,22 @@ jobs:
             rm -f "$MANIFEST_BIN"
             exit 1
           fi
+          if ! grep -aq 'com.google.android.gms.games.APP_ID' "$MANIFEST_BIN"; then
+            echo "::error::Release AAB manifest is missing com.google.android.gms.games.APP_ID metadata."
+            rm -f "$MANIFEST_BIN"
+            exit 1
+          fi
           rm -f "$MANIFEST_BIN"
+          AAB_DEX_TMP="$(mktemp -d)"
+          unzip -qq "$EXPECTED_AAB" 'base/dex/classes*.dex' -d "$AAB_DEX_TMP"
+          if ! grep -aqr 'com/google/android/gms/games/PlayGamesSdk' "$AAB_DEX_TMP"; then
+            echo "::error::Release AAB DEX does not contain Google Play Games Services v2 SDK (PlayGamesSdk)."
+            rm -rf "$AAB_DEX_TMP"
+            exit 1
+          fi
+          rm -rf "$AAB_DEX_TMP"
           AAB_BYTES="$(wc -c < "$EXPECTED_AAB" | tr -d '[:space:]')"
-          echo "Verified signed release AAB (com.sanvex.game.tryharderloser): ${EXPECTED_AAB} (${AAB_BYTES} bytes)"
+          echo "Verified signed release AAB (com.sanvex.game.tryharderloser + PlayGamesSdk v2): ${EXPECTED_AAB} (${AAB_BYTES} bytes)"
 
           EXPECTED_APK="app/build/outputs/apk/debug/app-debug.apk"
           if [ ! -e "$EXPECTED_APK" ]; then
@@ -241,8 +254,34 @@ jobs:
             echo "::error::${EXPECTED_APK} is missing, not a regular file, or empty."
             exit 1
           fi
+          APK_DEX_TMP="$(mktemp -d)"
+          unzip -qq "$EXPECTED_APK" 'classes*.dex' -d "$APK_DEX_TMP"
+          if ! grep -aqr 'com/google/android/gms/games/PlayGamesSdk' "$APK_DEX_TMP"; then
+            echo "::error::Debug APK DEX does not contain Google Play Games Services v2 SDK (PlayGamesSdk)."
+            rm -rf "$APK_DEX_TMP"
+            exit 1
+          fi
+          rm -rf "$APK_DEX_TMP"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          AAPT2="${SDK_ROOT}/build-tools/36.0.0/aapt2"
+          if [ -x "$AAPT2" ]; then
+            APK_MANIFEST_TREE="$("$AAPT2" dump xmltree "$EXPECTED_APK" --file AndroidManifest.xml)"
+            if ! grep -q 'com.google.android.gms.games.APP_ID' <<< "$APK_MANIFEST_TREE"; then
+              echo "::error::Debug APK manifest is missing com.google.android.gms.games.APP_ID metadata."
+              exit 1
+            fi
+            if ! grep -q 'TryHarderLoserApplication' <<< "$APK_MANIFEST_TREE"; then
+              echo "::error::Debug APK manifest is missing TryHarderLoserApplication."
+              exit 1
+            fi
+            APK_RES_DUMP="$("$AAPT2" dump resources "$EXPECTED_APK")"
+            if ! grep -q '855671602559' <<< "$APK_RES_DUMP"; then
+              echo "::error::Debug APK resources missing Play Games Services Project ID 855671602559."
+              exit 1
+            fi
+          fi
           APK_BYTES="$(wc -c < "$EXPECTED_APK" | tr -d '[:space:]')"
-          echo "Verified debug APK: ${EXPECTED_APK} (${APK_BYTES} bytes)"
+          echo "Verified debug APK (PlayGamesSdk v2 + Project ID 855671602559): ${EXPECTED_APK} (${APK_BYTES} bytes)"
 
       - name: Upload release AAB artifact
         id: upload_aab_artifact

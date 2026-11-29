@@ -60,6 +60,7 @@ public class MainActivity extends Activity {
 
     private WebView webView;
     private FrameLayout bannerContainer;
+    private PlayGamesManager playGamesManager;
     private long lastBackPressMs = 0L;
     private OnBackInvokedCallback backInvokedCallback;
 
@@ -120,8 +121,12 @@ public class MainActivity extends Activity {
         settings.setAllowContentAccess(false);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
 
-        // Register native Google AdMob JS bridge BEFORE loading the web bundle
+        // Initialize native Play Games Services v2 manager
+        playGamesManager = new PlayGamesManager(this, this::dispatchPlayGamesEvent);
+
+        // Register native Google AdMob & Play Games JS bridges BEFORE loading the web bundle
         webView.addJavascriptInterface(new AndroidAdMobBridge(), "AndroidAdMob");
+        webView.addJavascriptInterface(new AndroidPlayGamesBridge(), "AndroidPlayGames");
 
         final WebViewAssetLoader assetLoader = new WebViewAssetLoader.Builder()
                 .setDomain(APP_HOST)
@@ -187,8 +192,9 @@ public class MainActivity extends Activity {
         setContentView(rootContainer);
         applyImmersiveMode();
 
-        // Warm up Google Mobile Ads SDK immediately on startup
+        // Warm up Google Mobile Ads SDK and perform silent Play Games Services v2 authentication
         ensureMobileAdsInitialized();
+        playGamesManager.authenticateSilently();
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             backInvokedCallback = this::handleBackAction;
@@ -588,6 +594,106 @@ public class MainActivity extends Activity {
     }
 
     // -------------------------------------------------------------------------
+    // WebView JavaScript Interface (`window.AndroidPlayGames`)
+    // -------------------------------------------------------------------------
+
+    private void dispatchPlayGamesEvent(final String eventName, final String jsonPayload) {
+        runOnUiThread(() -> {
+            String payloadExpr = (jsonPayload != null && !jsonPayload.isEmpty()) ? jsonPayload : "undefined";
+            String script = "window.__onPlayGamesEvent && window.__onPlayGamesEvent('" + eventName + "', " + payloadExpr + ");";
+            if (webView == null || isDestroyed()) {
+                return;
+            }
+            if (activityPaused) {
+                pendingJsScripts.addLast(script);
+                return;
+            }
+            webView.evaluateJavascript(script, null);
+        });
+    }
+
+    private final class AndroidPlayGamesBridge {
+
+        @JavascriptInterface
+        public boolean isAvailable() {
+            return playGamesManager != null && playGamesManager.isPlayServicesAvailable();
+        }
+
+        @JavascriptInterface
+        public boolean isAuthenticated() {
+            return playGamesManager != null && playGamesManager.isAuthenticated();
+        }
+
+        @JavascriptInterface
+        public String getStatusJson() {
+            return playGamesManager != null ? playGamesManager.getStatusJson() : "{\"available\":false,\"authenticated\":false}";
+        }
+
+        @JavascriptInterface
+        public void authenticateSilently() {
+            runOnUiThread(() -> {
+                if (playGamesManager != null) {
+                    playGamesManager.authenticateSilently();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void signIn() {
+            runOnUiThread(() -> {
+                if (playGamesManager != null) {
+                    playGamesManager.signIn();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public boolean unlockAchievement(final String gameKey) {
+            if (playGamesManager == null) {
+                return false;
+            }
+            runOnUiThread(() -> playGamesManager.unlockAchievement(gameKey));
+            return playGamesManager.hasConfiguredAchievements() && playGamesManager.isAuthenticated();
+        }
+
+        @JavascriptInterface
+        public boolean incrementAchievement(final String gameKey, final int steps) {
+            if (playGamesManager == null) {
+                return false;
+            }
+            runOnUiThread(() -> playGamesManager.incrementAchievement(gameKey, steps));
+            return playGamesManager.hasConfiguredAchievements() && playGamesManager.isAuthenticated();
+        }
+
+        @JavascriptInterface
+        public boolean submitLeaderboardScore(final String gameKey, final long score) {
+            if (playGamesManager == null) {
+                return false;
+            }
+            runOnUiThread(() -> playGamesManager.submitLeaderboardScore(gameKey, score));
+            return playGamesManager.hasConfiguredLeaderboards() && playGamesManager.isAuthenticated();
+        }
+
+        @JavascriptInterface
+        public void showAchievements() {
+            runOnUiThread(() -> {
+                if (playGamesManager != null) {
+                    playGamesManager.showAchievementsUI();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void showLeaderboard(final String gameKey) {
+            runOnUiThread(() -> {
+                if (playGamesManager != null) {
+                    playGamesManager.showLeaderboardUI(gameKey);
+                }
+            });
+        }
+    }
+
+    // -------------------------------------------------------------------------
     // Back Button, Immersive Mode, & Activity Lifecycle
     // -------------------------------------------------------------------------
 
@@ -696,11 +802,13 @@ public class MainActivity extends Activity {
         pendingJsScripts.clear();
         if (webView != null) {
             webView.removeJavascriptInterface("AndroidAdMob");
+            webView.removeJavascriptInterface("AndroidPlayGames");
             webView.stopLoading();
             webView.loadUrl("about:blank");
             webView.destroy();
             webView = null;
         }
+        playGamesManager = null;
         super.onDestroy();
     }
 }

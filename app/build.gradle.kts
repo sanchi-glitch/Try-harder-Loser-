@@ -64,4 +64,5 @@ android {
 dependencies {
     implementation(libs.androidx.webkit)
     implementation(libs.play.services.ads)
+    implementation(libs.play.services.games.v2)
 }
